@@ -7,53 +7,103 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
-	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 )
 
-var sessionManager = scs.New()
-
-func TestSession(t *testing.T) {
-
+func newTestSessionManager() *scs.SessionManager {
+	sessionManager := scs.New()
 	sessionManager.Lifetime = 24 * time.Hour
+	return sessionManager
+}
 
+func TestLoadAndSave(t *testing.T) {
+	sessionManager := newTestSessionManager()
 	e := echo.New()
+	mw := LoadAndSave(sessionManager)
 
-	// Call /put to set the message in the session manager
+	// Call /put to set the message in the session manager.
 	req := httptest.NewRequest(http.MethodGet, "/put", nil)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
 
-	session := LoadAndSave(sessionManager)
-
-	h := session(func(c echo.Context) error {
+	h := mw(func(c *echo.Context) error {
 		sessionManager.Put(c.Request().Context(), "message", "Hello from a session!")
 		return c.String(http.StatusOK, "")
 	})
 
-	h(c)
-
-	assert.Equal(t, rec.Result().StatusCode, 200)
-	assert.Equal(t, len(rec.Result().Cookies()), 1)
+	assert.NoError(t, h(c))
+	assert.Equal(t, http.StatusOK, rec.Result().StatusCode)
+	assert.Len(t, rec.Result().Cookies(), 1)
 
 	sessionCookie := rec.Result().Cookies()[0]
+	assert.Equal(t, "session", sessionCookie.Name)
 
-	assert.Equal(t, sessionCookie.Name, "session")
-
-	// Make a request to /get to see if the message is still there
+	// Make a request to /get to see if the message is still there.
 	req = httptest.NewRequest(http.MethodGet, "/get", nil)
 	req.Header.Set("Cookie", sessionCookie.Name+"="+sessionCookie.Value)
 
 	rec = httptest.NewRecorder()
 	c = e.NewContext(req, rec)
 
-	h = session(func(c echo.Context) error {
+	h = mw(func(c *echo.Context) error {
 		msg := sessionManager.GetString(c.Request().Context(), "message")
 		return c.String(http.StatusOK, msg)
 	})
 
-	h(c)
+	assert.NoError(t, h(c))
+	assert.Equal(t, http.StatusOK, rec.Result().StatusCode)
+	assert.Equal(t, "Hello from a session!", rec.Body.String())
+}
 
-	assert.Equal(t, rec.Result().StatusCode, 200)
-	assert.Equal(t, rec.Body.String(), "Hello from a session!")
+func TestLoadAndSaveDestroyed(t *testing.T) {
+	sessionManager := newTestSessionManager()
+	e := echo.New()
+	mw := LoadAndSave(sessionManager)
+
+	req := httptest.NewRequest(http.MethodGet, "/destroy", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	h := mw(func(c *echo.Context) error {
+		sessionManager.Put(c.Request().Context(), "message", "Hello from a session!")
+		if err := sessionManager.Destroy(c.Request().Context()); err != nil {
+			return err
+		}
+		return c.String(http.StatusOK, "")
+	})
+
+	assert.NoError(t, h(c))
+
+	sessionCookie := rec.Result().Cookies()[0]
+	assert.Equal(t, "session", sessionCookie.Name)
+	assert.Equal(t, -1, sessionCookie.MaxAge)
+}
+
+func TestLoadAndSaveSkipper(t *testing.T) {
+	sessionManager := newTestSessionManager()
+	e := echo.New()
+	mw := LoadAndSaveWithConfig(Config{
+		SessionManager: sessionManager,
+		Skipper: func(c *echo.Context) bool {
+			return true
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/skip", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	h := mw(func(c *echo.Context) error {
+		return c.String(http.StatusOK, "")
+	})
+
+	assert.NoError(t, h(c))
+	assert.Empty(t, rec.Result().Cookies())
+}
+
+func TestLoadAndSaveWithConfigPanicsWithoutManager(t *testing.T) {
+	assert.Panics(t, func() {
+		LoadAndSaveWithConfig(Config{})
+	})
 }

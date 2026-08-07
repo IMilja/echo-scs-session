@@ -1,43 +1,38 @@
-# Echo SCS Session Middleware
+# echo-scs-session
 
-[![GoDoc](https://godoc.org/github.com/canidam/echo-scs-session?status.png)](https://pkg.go.dev/github.com/canidam/echo-scs-session?tab=doc)
-[![Go report card](https://goreportcard.com/badge/github.com/canidam/echo-scs-session)](https://goreportcard.com/report/github.com/canidam/echo-scs-session)
+[![Go Reference](https://pkg.go.dev/badge/github.com/IMilja/echo-scs-session.svg)](https://pkg.go.dev/github.com/IMilja/echo-scs-session)
 
-All credit must go to [alexedwards](https://github.com/alexedwards) for his great package [scs](https://github.com/alexedwards/scs)
+SCS session middleware for [Echo v5](https://github.com/labstack/echo).
 
-_This is a fork of [spazzymoto/echo-scs-session](https://github.com/spazzymoto/echo-scs-session) package with bug fixes_
+All credit for the underlying session engine goes to [Alex Edwards](https://github.com/alexedwards),
+author of the [scs](https://github.com/alexedwards/scs) package this middleware wraps.
 
-This package includes a fix to critical issue [Middleware does not set max-age/expires #1](https://github.com/spazzymoto/echo-scs-session/issues/1).
-After spending an hour trying to figure this out, I found the bug in the middleware and decided to fix it under a new repo, 
-update the dependency packages and the Go version
+This package is a port of [garnizeh/echo-scs-session](https://github.com/garnizeh/echo-scs-session)
+(itself a fork of [canidam/echo-scs-session](https://github.com/canidam/echo-scs-session) and
+[spazzymoto/echo-scs-session](https://github.com/spazzymoto/echo-scs-session)) updated for Echo v5.
 
-The upstream is not maintained anymore.
+## Why a separate package
 
-## Features (As per [SCS](https://github.com/alexedwards/scs))
+Echo v5 changed `echo.Context` from an interface to a concrete struct and, more importantly,
+`Context.Response()` now returns a plain `http.ResponseWriter` instead of Echo's own `*echo.Response`
+wrapper. The `Before` hook that this middleware relies on to write the session cookie after the
+handler runs (but before the response is flushed) only exists on `*echo.Response`, so it now has to
+be recovered with `echo.UnwrapResponse(c.Response())`. That, plus the `echo.HandlerFunc`/
+`echo.MiddlewareFunc` signatures moving to `func(c *echo.Context) error`, is enough of a breaking
+change that the v4 middleware can't be used as-is against v5.
 
-* Automatic loading and saving of session data via middleware.
-* Choice of server-side session stores including PostgreSQL, MySQL, Redis, BadgerDB and BoltDB. Custom session stores are also supported.
-* Supports multiple sessions per request, 'flash' messages, session token regeneration, idle and absolute session timeouts, and 'remember me' functionality.
-* Easy to extend and customize. Communicate session tokens to/from clients in HTTP headers or request/response bodies.
-* Efficient design. Smaller, faster and uses less memory than [gorilla/sessions](https://github.com/gorilla/sessions).
+## Installation
 
-
-## Instructions
-
-* [Installation](#installation)
-* [Basic Use](#basic-use)
-
-
-### Installation
-
-This package requires Go 1.22 or newer.
+This package requires Go 1.24+ and Echo v5.
 
 ```
-$ go get github.com/canidam/echo-scs-session
+go get github.com/IMilja/echo-scs-session
 ```
 
-### Basic Use
-See [scs](https://github.com/alexedwards/scs) for further configuration options for scs sessions
+## Basic use
+
+See [scs](https://github.com/alexedwards/scs) for the full range of configuration options
+(session stores, timeouts, 'remember me', etc).
 
 ```go
 package main
@@ -47,8 +42,9 @@ import (
 	"time"
 
 	"github.com/alexedwards/scs/v2"
-	"github.com/labstack/echo/v4"
-	"github.com/canidam/echo-scs-session"
+	"github.com/labstack/echo/v5"
+
+	session "github.com/IMilja/echo-scs-session"
 )
 
 var sessionManager *scs.SessionManager
@@ -69,14 +65,14 @@ func main() {
 	e.Logger.Fatal(e.Start(":4000"))
 }
 
-func putHandler(c echo.Context) error {
+func putHandler(c *echo.Context) error {
 	// Store a new key and value in the session data.
 	sessionManager.Put(c.Request().Context(), "message", "Hello from a session!")
 
 	return c.String(http.StatusOK, "")
 }
 
-func getHandler(c echo.Context) error {
+func getHandler(c *echo.Context) error {
 	// Use the GetString helper to retrieve the string value associated with a
 	// key. The zero value is returned if the key does not exist.
 	msg := sessionManager.GetString(c.Request().Context(), "message")
@@ -90,16 +86,34 @@ $ curl -i --cookie-jar cj --cookie cj localhost:4000/put
 HTTP/1.1 200 OK
 Cache-Control: no-cache="Set-Cookie"
 Content-Type: text/plain; charset=UTF-8
-Set-Cookie: session=0KumL8V5WYuvZwEQj2IPrYvm-cC3y7m8xQWLhTmxq_U; Path=/; HttpOnly; SameSite=Lax; Expires=Tue, 2 April 2024 09:28:00 GMT;
+Set-Cookie: session=0KumL8V5WYuvZwEQj2IPrYvm-cC3y7m8xQWLhTmxq_U; Path=/; HttpOnly; SameSite=Lax
 Vary: Cookie
-Date: Mon, 1 April 2024 08:28:00 GMT
+Date: Fri, 07 Aug 2026 08:28:00 GMT
 Content-Length: 0
 
 $ curl -i --cookie-jar cj --cookie cj localhost:4000/get
 HTTP/1.1 200 OK
 Content-Type: text/plain; charset=UTF-8
-Date: Thu, 20 May 2021 14:47:40 GMT
-Content-Length: 21
+Date: Fri, 07 Aug 2026 08:28:05 GMT
+Content-Length: 22
 
 Hello from a session!
 ```
+
+## Custom config
+
+`LoadAndSaveWithConfig` accepts a `Skipper` if you need to bypass the middleware for
+certain requests:
+
+```go
+e.Use(session.LoadAndSaveWithConfig(session.Config{
+	SessionManager: sessionManager,
+	Skipper: func(c *echo.Context) bool {
+		return c.Path() == "/healthz"
+	},
+}))
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
