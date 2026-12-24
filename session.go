@@ -6,6 +6,7 @@
 package session
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -80,55 +81,47 @@ func LoadAndSaveWithConfig(config Config) echo.MiddlewareFunc {
 				return err
 			}
 
-			res.Before(func() {
-				if config.SessionManager.Status(ctx) == scs.Unmodified {
-					// session might not exist yet, nothing to do
-					return
-				}
+			res.Header().Add("Vary", "Cookie")
 
-				responseCookie := &http.Cookie{
-					Name:     config.SessionManager.Cookie.Name,
-					Path:     config.SessionManager.Cookie.Path,
-					Domain:   config.SessionManager.Cookie.Domain,
-					Secure:   config.SessionManager.Cookie.Secure,
-					HttpOnly: config.SessionManager.Cookie.HttpOnly,
-					SameSite: config.SessionManager.Cookie.SameSite,
+			failed := false
+			res.Before(func() {
+				if failed {
+					// Echo's gzip middleware still writes its footer
+					// while the panic below unwinds, which would send
+					// the handler's success status.
+					if res.Status < http.StatusBadRequest {
+						res.Status = http.StatusInternalServerError
+					}
+					return
 				}
 
 				switch config.SessionManager.Status(ctx) {
 				case scs.Modified:
 					token, expiry, err := config.SessionManager.Commit(ctx)
+					if err != nil && res.Status >= http.StatusBadRequest {
+						// The client is already being told that the
+						// request failed. Panicking would only lose
+						// that response.
+						c.Logger().Error("session: commit", "error", err)
+						return
+					}
 					if err != nil {
-						panic(err)
+						// A Before hook can't return an error, so panic for
+						// a recover middleware to turn it into an error
+						// response. The hook runs again for that response,
+						// which must not try, and fail, a second time.
+						failed = true
+						panic(fmt.Errorf("session: commit: %w", err))
 					}
 
-					if config.SessionManager.GetBool(ctx, "__rememberMe") {
-						responseCookie.Expires = time.Unix(expiry.Unix()+1, 0)        // Round up to the nearest second.
-						responseCookie.MaxAge = int(time.Until(expiry).Seconds() + 1) // Round up to the nearest second.
-					}
-
-					responseCookie.Value = token
+					config.SessionManager.WriteSessionCookie(ctx, res, token, expiry)
 
 				case scs.Destroyed:
-					responseCookie.Expires = time.Unix(1, 0)
-					responseCookie.MaxAge = -1
+					config.SessionManager.WriteSessionCookie(ctx, res, "", time.Time{})
 				}
-
-				c.SetCookie(responseCookie)
-				addHeaderIfMissing(c.Response(), "Cache-Control", `no-cache="Set-Cookie"`)
-				addHeaderIfMissing(c.Response(), "Vary", "Cookie")
 			})
 
 			return next(c)
 		}
 	}
-}
-
-func addHeaderIfMissing(w http.ResponseWriter, key, value string) {
-	for _, h := range w.Header()[key] {
-		if h == value {
-			return
-		}
-	}
-	w.Header().Add(key, value)
 }

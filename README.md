@@ -86,7 +86,7 @@ $ curl -i --cookie-jar cj --cookie cj localhost:4000/put
 HTTP/1.1 200 OK
 Cache-Control: no-cache="Set-Cookie"
 Content-Type: text/plain; charset=UTF-8
-Set-Cookie: session=0KumL8V5WYuvZwEQj2IPrYvm-cC3y7m8xQWLhTmxq_U; Path=/; HttpOnly; SameSite=Lax
+Set-Cookie: session=0KumL8V5WYuvZwEQj2IPrYvm-cC3y7m8xQWLhTmxq_U; Path=/; Expires=Sat, 08 Aug 2026 08:28:01 GMT; Max-Age=86400; HttpOnly; SameSite=Lax
 Vary: Cookie
 Date: Fri, 07 Aug 2026 08:28:00 GMT
 Content-Length: 0
@@ -94,11 +94,22 @@ Content-Length: 0
 $ curl -i --cookie-jar cj --cookie cj localhost:4000/get
 HTTP/1.1 200 OK
 Content-Type: text/plain; charset=UTF-8
+Vary: Cookie
 Date: Fri, 07 Aug 2026 08:28:05 GMT
 Content-Length: 22
 
 Hello from a session!
 ```
+
+## When a session can't be saved
+
+The session is saved just before the response is written. If the store returns an error then, the
+middleware panics with it, so use Echo's `Recover` middleware before this one. The client gets a 500
+without a session cookie. With Echo's `Gzip` middleware that 500 has no body.
+
+If the response is already an error, it is sent as it is, and the store's error is logged.
+
+To return your own error, call `sessionManager.Commit(ctx)` in the handler and check it.
 
 ## Custom config
 
